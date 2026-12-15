@@ -21,9 +21,17 @@ Method, per number:
 
 Results are cached per distinct input value within a run.  Everything is
 deterministic: the same input always produces the same output bytes.
+
+Revision: perfect squares and cubes are recognised before Miller-Rabin
+runs.  The hidden mix includes prime powers, and for a square or cube of
+a large prime the root checks (one C isqrt, one float cbrt verified by
+exact integer cubing) are far cheaper than a full primality proof of the
+power followed by rho.  The cube root from float is only a starting
+guess: it is nudged to the exact integer root and accepted solely when
+root**3 == m, so float rounding can never change an answer.
 """
 
-from math import gcd, isqrt, prod
+from math import cbrt, gcd, isqrt, prod
 from os import environ, listdir, umask
 
 # Every prime below 1000.
@@ -204,13 +212,28 @@ def factorize(value):
     stack = [n] if n > 1 else []
     while stack:
         m = stack.pop()
-        if is_prime(m):
-            out.append(m)
-            continue
+        # Perfect powers first: cheaper than proving m composite and
+        # letting rho rediscover the root, and exact by construction.
         root = isqrt(m)
         if root * root == m:
             stack.append(root)
             stack.append(root)
+            continue
+        if m > 1000000:
+            cube_root = int(cbrt(m))
+            # Float cbrt is within a couple of units at this size;
+            # walk to the exact floor root before testing equality.
+            while (cube_root + 1) ** 3 <= m:
+                cube_root += 1
+            while cube_root ** 3 > m:
+                cube_root -= 1
+            if cube_root ** 3 == m:
+                stack.append(cube_root)
+                stack.append(cube_root)
+                stack.append(cube_root)
+                continue
+        if is_prime(m):
+            out.append(m)
             continue
         d = rho(m)
         stack.append(d)
@@ -228,14 +251,16 @@ def main():
         data = fh.read().split()
     count = int(data[0])
     cache = {}
+    cache_get = cache.get
     lines = []
+    append_line = lines.append
     for token in data[1:1 + count]:
         value = int(token)
-        line = cache.get(value)
+        line = cache_get(value)
         if line is None:
             line = " ".join(map(str, factorize(value)))
             cache[value] = line
-        lines.append(line)
+        append_line(line)
     with open(out_dir + "/" + name[:-3] + ".out", "w") as fh:
         fh.write("\n".join(lines) + "\n")
 
